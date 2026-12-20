@@ -3,10 +3,17 @@
 import io
 from types import SimpleNamespace
 
-from PIL import Image
+import pytest
 
 import features_ui as FU
 from test_ui_navigation import shared_root  # noqa: F401
+
+try:
+    from PIL import Image
+except ImportError:  # Pillow is optional in requirements.txt (map / photo features)
+    Image = None
+
+needs_pil = pytest.mark.skipif(Image is None, reason="Pillow (PIL) not installed - optional dependency")
 
 
 def _photo_with_gps(tmp_path):
@@ -19,6 +26,7 @@ def _photo_with_gps(tmp_path):
     return str(p)
 
 
+@needs_pil
 def test_prepare_photo_resizes_and_strips_exif(tmp_path):
     raw = FU.prepare_photo(_photo_with_gps(tmp_path))
     assert raw[:3] == b"\xff\xd8\xff"
@@ -28,6 +36,7 @@ def test_prepare_photo_resizes_and_strips_exif(tmp_path):
     assert b"PhoneMaker" not in raw
 
 
+@needs_pil
 def test_upload_window_validates_before_sending(shared_root, tmp_path):  # noqa: F811
     sent = []
     client = SimpleNamespace(submit_identity=lambda *a: sent.append(a) or {"status": "pending"})
