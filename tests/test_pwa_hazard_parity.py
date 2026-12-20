@@ -56,16 +56,26 @@ def test_served_heads_are_bit_identical_to_the_npz_models():
         assert H["sequence"] == json.load(fh)
 
 
-def test_served_yamnet_matches_its_source():
+def _yamnet_manifest():
     with open(os.path.join(WEB_MODELS, "yamnet.json"), encoding="utf-8") as fh:
-        man = json.load(fh)
-    src = os.path.join(ROOT, man["source"])
-    with open(src, "rb") as fh:
-        assert hashlib.sha256(fh.read()).hexdigest() == man["source_sha256"]
+        return json.load(fh)
+
+
+def test_served_yamnet_matches_its_manifest():
+    man = _yamnet_manifest()
     with open(os.path.join(WEB_MODELS, "yamnet.bin"), "rb") as fh:
         blob = fh.read()
     assert len(blob) == man["bin_bytes"] and hashlib.sha256(blob).hexdigest() == man["bin_sha256"]
     assert man["verified_max_diff_vs_tflite"] < 1e-4 and "Apache-2.0" in man["license"]
+
+
+def test_served_yamnet_matches_its_source():
+    man = _yamnet_manifest()
+    src = os.path.join(ROOT, man["source"])
+    if not os.path.exists(src):          # research/models/ is git-ignored; downloaded separately
+        pytest.skip(f"YAMNet TFLite source not downloaded ({man['source']})")
+    with open(src, "rb") as fh:
+        assert hashlib.sha256(fh.read()).hexdigest() == man["source_sha256"]
 
 
 def test_js_equals_python_on_the_parity_vectors():
