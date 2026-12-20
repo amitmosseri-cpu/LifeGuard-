@@ -332,8 +332,9 @@ def test_weather_failure_and_success_never_change_risk(svc):
     base = svc.route_safety("dana", routes=[DARK, LIT], at=T_NIGHT)          # conftest: disabled
     now = time.time()
     svc._weather_src = W.Weather(fetch=FakeFetch(exc=OSError("down")))
-    bad = svc.route_safety("dana", routes=[DARK, LIT], at=T_NIGHT)
-    assert bad["weather"]["status"] == "not_applicable"                       # T_NIGHT רחוק מעכשיו - בלי בקשה
+    far = now - 3 * 86400                     # outside the weather window whatever today's date is (T_NIGHT is fixed)
+    bad = svc.route_safety("dana", routes=[DARK, LIT], at=far)
+    assert bad["weather"]["status"] == "not_applicable"                       # רחוק מעכשיו - בלי בקשה
     bad = svc.route_safety("dana", routes=[DARK, LIT], at=now)
     assert bad["weather"]["status"] == "unavailable"
     svc._weather_src = W.Weather(fetch=FakeFetch(_payload(precip=12.0, code=82, vis=500, gust=70, t=now)))

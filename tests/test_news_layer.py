@@ -7,6 +7,7 @@
 import datetime as dt
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -50,11 +51,19 @@ def svc(tmp_path, monkeypatch):
     s.close()
 
 
+@pytest.fixture
+def news_clock(monkeypatch):
+    """street_intel (and route_safety without `at`) read the news layer's clock, while the items are dated
+    relative to the fixed NOW. Pin only news_layer's clock to NOW (not the global time.time, which the
+    in-process server also uses), so the 7/30-day windows don't expire the synthetic items as real time passes."""
+    monkeypatch.setattr(NL, "time", SimpleNamespace(time=lambda: NOW))
+
+
 def _route(p, m=400):
     return [[p[0] - m / 2 / 111000, p[1]], [p[0] + m / 2 / 111000, p[1]]]
 
 
-def test_off_by_default_and_without_opt_in(svc):
+def test_off_by_default_and_without_opt_in(svc, news_clock):
     r = svc.route_safety("dana", routes=[_route(HERZL)], at=NOW)
     assert r["news"] is None and "news" not in r["routes"][0]["components"]          # השרת לא הגדיר קובץ
     svc._news_layer = NL.NewsLayer(_data(_item(1)))
@@ -66,7 +75,7 @@ def test_off_by_default_and_without_opt_in(svc):
     assert any(u["layer"] == "news" for u in svc.street_intel("dana", *HERZL, include_news=True)["unavailable"])
 
 
-def test_street_report_is_weak_unverified_and_never_shows_names(svc):
+def test_street_report_is_weak_unverified_and_never_shows_names(svc, news_clock):
     svc._news_layer = NL.NewsLayer(_data(_item(1), _item(2), _item(3)))
     r = svc.route_safety("dana", routes=[_route(HERZL)], at=NOW, include_news=True)["routes"][0]
     seg_pts = [sg["risk"] for sg in r["segments"]]
@@ -83,10 +92,7 @@ def test_news_alone_never_raises_a_route_to_high():
     assert NL.W_NEWS < 0.3 and NL.NEWS_LEVEL_CAP_PER_KM < 8
 
 
-def test_city_level_is_context_only(svc, monkeypatch):
-    # street_intel משתמש בשעון האמיתי (בקשה חיה); הפריטים מתוארכים ביחס ל-NOW - מקבעים את השעון כדי שהבדיקה
-    # לא תיכשל אחרי שבוע (חלון ההקשר העירוני הוא 7 ימים)
-    monkeypatch.setattr(NL.time, "time", lambda: NOW)
+def test_city_level_is_context_only(svc, news_clock):
     svc._news_layer = NL.NewsLayer(_data(_item(1, level="city", lat=HAIFA[0], lon=HAIFA[1]),
                                          _item(2, level="city", lat=HAIFA[0], lon=HAIFA[1])))
     res = svc.route_safety("dana", routes=[_route(HERZL)], at=NOW, include_news=True)
@@ -110,7 +116,7 @@ def test_decay_halves_by_category_and_stops_at_30_days():
     assert NL.decay(3 * 86400, "riot") == pytest.approx(0.5) and NL.decay(31 * 86400, "homicide") == 0
 
 
-def test_loaded_from_env_file_over_http(tmp_path, monkeypatch):
+def test_loaded_from_env_file_over_http(tmp_path, monkeypatch, news_clock):
     f = tmp_path / "news.json"
     f.write_text(json.dumps(_data(_item(1, hours=1)), ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv("LIFEGUARD_NEWS_FILE", str(f))
