@@ -7,7 +7,7 @@ import wave
 import pytest
 
 import fake_call as FC
-from test_ui_navigation import shared_root, _pump  # noqa: F401
+from test_ui_navigation import _pump  # noqa: F401
 
 
 def test_validate_requires_distinct_phrase_from_sos():

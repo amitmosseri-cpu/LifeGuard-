@@ -85,6 +85,3 @@ def test_map_environment_helpers_are_honest():
     assert [m[0] for m in marks] == ["lighting", "accidents"]
     reds = {"#ff0000", "#d70015", "#ff4f45", "#a50011"}
     assert not reds & {c.lower() for c in M.SCALE}                              # אף פעם לא אזורים באדום
-
-
-from test_ui_navigation import shared_root  # noqa: E402,F401

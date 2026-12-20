@@ -12,17 +12,6 @@ import tkinter as tk
 import pytest
 
 
-@pytest.fixture(scope="session")
-def shared_root():
-    root = tk.Tk()
-    root.withdraw()
-    yield root
-    try:
-        root.destroy()
-    except tk.TclError:
-        pass
-
-
 @pytest.fixture
 def app(user, monkeypatch, shared_root):
     root = shared_root

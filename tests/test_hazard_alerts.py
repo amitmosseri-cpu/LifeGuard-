@@ -18,7 +18,6 @@ import hazard_alerts as HA
 import hazard_monitor as HM
 import incident_store
 import storage
-from test_ui_navigation import shared_root  # noqa: F401
 
 needs_dpapi = pytest.mark.skipif(not storage.HAS_DPAPI, reason="DPAPI unavailable (pywin32 not installed): values are stored unencrypted by design")
 

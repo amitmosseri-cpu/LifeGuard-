@@ -296,7 +296,7 @@ def test_stage3_http_routes(tmp_path, monkeypatch):
         httpd.service.close()
 
 
-def test_desktop_texts_and_national_card_render():
+def test_desktop_texts_and_national_card_render(shared_root):
     import tkinter as tk
     import app_screens
     import features_ui
@@ -310,10 +310,8 @@ def test_desktop_texts_and_national_card_render():
                                     "anomaly": {"text": "סוטה"}, "route_source": "straight_line"})
     assert any("12" in l for l, _ in lines) and any("2.3" in l for l, _ in lines) and lines[-1][1] == "YELLOW"
     assert features_ui.ride_lines({"kind": "walk"}) == []
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
+    root = shared_root                                 # one Tk root per session (conftest)
+    before = set(root.winfo_children())
     try:
         class App:
             client = None
@@ -331,4 +329,5 @@ def test_desktop_texts_and_national_card_render():
         assert "באזור שלך" in card.alert.cget("text") and card.banner.winfo_manager() == "pack"
         assert card.areas_var.get() == "תל אביב"
     finally:
-        root.destroy()
+        for w in set(root.winfo_children()) - before:
+            w.destroy()

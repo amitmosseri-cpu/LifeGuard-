@@ -151,10 +151,12 @@ def test_import_is_versioned_never_overwrites_and_rollback(tmp_path, supp_copy):
     assert hashlib.sha256(open(FA.GUIDES_PATH, "rb").read()).hexdigest() == base_hash   # המקורי לא נגע
 
 
-def test_rocket_guide_screen_shows_official_source_and_safety_label():
+def test_rocket_guide_screen_shows_official_source_and_safety_label(shared_root):
     import tkinter as tk
-    from tests.test_first_aid import _texts, _tk_root
-    root = _tk_root()
+    from tests.test_first_aid import _texts
+    root = shared_root                    # one Tk root per session (conftest); the screen lives in a frame
+    host = tk.Frame(root)
+    host.pack(fill="both", expand=True)
     try:
         from first_aid_ui import FirstAidScreen
 
@@ -162,7 +164,7 @@ def test_rocket_guide_screen_shows_official_source_and_safety_label():
             pass
         app = App()
         app.root = root
-        scr = FirstAidScreen(root, app, lib=LIB)
+        scr = FirstAidScreen(host, app, lib=LIB)
         scr.pack(fill="both", expand=True)
         scr.search("אזעקה")
         scr.open_guide("israel_rocket_alert_shelter")
@@ -176,4 +178,4 @@ def test_rocket_guide_screen_shows_official_source_and_safety_label():
         root.update()
         assert any("מדריך קשור" in t for t in _texts(scr.body))
     finally:
-        root.destroy()
+        host.destroy()

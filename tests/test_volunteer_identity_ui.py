@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 import features_ui as FU
-from test_ui_navigation import shared_root  # noqa: F401
 
 try:
     from PIL import Image

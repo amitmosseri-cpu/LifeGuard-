@@ -14,7 +14,6 @@ import pytest
 from backend_client import BackendClient, BackendError
 from route_walk_ui import trim_endpoints
 from test_street_vision import HAVE_MODELS, _gpx, _video
-from test_ui_navigation import shared_root  # noqa: F401
 
 PW = "StrongPass!2026"
 OBS = {"lat": 32.08, "lon": 34.78, "attributes": {"lighting": 0.3, "evil": 9}, "luminance": 0.2,

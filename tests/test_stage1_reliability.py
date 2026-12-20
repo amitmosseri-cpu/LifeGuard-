@@ -264,12 +264,10 @@ def test_diagnostics_run_all_with_fake_probes_never_crashes():
     assert st == D.FAIL and "שרת" in text
 
 
-def test_diagnostics_card_and_window_render(monkeypatch):
+def test_diagnostics_card_and_window_render(monkeypatch, shared_root):
     import tkinter as tk
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
+    root = shared_root                                 # one Tk root per session (conftest)
+    before = set(root.winfo_children())
     posted = []
 
     class App:
@@ -309,4 +307,5 @@ def test_diagnostics_card_and_window_render(monkeypatch):
         assert any("שרת LifeGuard" in t for t in texts) and any("מיקרופון" in t for t in texts)
         assert any(t.startswith("🔧") for t in texts)                 # הוראת תיקון לכל בעיה
     finally:
-        root.destroy()
+        for w in set(root.winfo_children()) - before:   # the card and its details window
+            w.destroy()

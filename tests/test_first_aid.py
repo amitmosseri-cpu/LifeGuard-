@@ -7,7 +7,6 @@ import json
 import os
 import shutil
 import socket
-import time
 
 import pytest
 
@@ -128,19 +127,6 @@ def test_age_detection_and_families_never_mix_adult_and_infant():
     assert _top("חום לתינוק") == "child_fever"
 
 
-def _tk_root():
-    """Tk ב-Windows נכשל לפעמים באתחול ("Can't find a usable tk.tcl") כשיוצרים חלונות ברצף - מנסים שוב."""
-    import tkinter as tk
-    last = None
-    for _ in range(3):
-        try:
-            return tk.Tk()
-        except tk.TclError as exc:
-            last = exc
-            time.sleep(0.5)
-    pytest.skip(f"no display: {last}")
-
-
 # ---------------------------------------------------------------- אפס רשת
 @pytest.fixture
 def no_network(monkeypatch):
@@ -165,14 +151,16 @@ def no_network(monkeypatch):
     return calls
 
 
-def test_search_and_open_every_guide_make_no_network_request(no_network, monkeypatch):
+def test_search_and_open_every_guide_make_no_network_request(no_network, monkeypatch, shared_root):
     import connectivity_module
     connectivity_module._set_state_for_tests(False)                          # מצב טיסה
     lib = FA.load()
     for q in ("חנק", "לא נושם", "دم", "bleeding", "כויה", "x"):
         lib.search(q)
     import tkinter as tk
-    root = _tk_root()
+    root = shared_root                    # one Tk root per session (conftest); the screen lives in a frame
+    host = tk.Frame(root)
+    host.pack(fill="both", expand=True)
     try:
         from first_aid_ui import FirstAidScreen
 
@@ -180,7 +168,7 @@ def test_search_and_open_every_guide_make_no_network_request(no_network, monkeyp
             pass
         app = App()
         app.root = root
-        scr = FirstAidScreen(root, app, lib=lib)
+        scr = FirstAidScreen(host, app, lib=lib)
         scr.pack(fill="both", expand=True)
         scr.on_show()
         root.update()
@@ -192,7 +180,7 @@ def test_search_and_open_every_guide_make_no_network_request(no_network, monkeyp
         scr.search("דימום")
         root.update()
     finally:
-        root.destroy()
+        host.destroy()
         connectivity_module._set_state_for_tests(None)
     assert no_network == []
 
@@ -219,20 +207,22 @@ def _texts(widget):
 
 
 @pytest.fixture
-def screen():
+def screen(shared_root):
     import tkinter as tk
-    root = _tk_root()
+    root = shared_root
+    host = tk.Frame(root)
+    host.pack(fill="both", expand=True)
     from first_aid_ui import FirstAidScreen
 
     class App:
         pass
     app = App()
     app.root = root
-    scr = FirstAidScreen(root, app)
+    scr = FirstAidScreen(host, app)
     scr.pack(fill="both", expand=True)
     root.update()
     yield scr, root
-    root.destroy()
+    host.destroy()
 
 
 def test_landing_is_search_first_without_a_catalog(screen):

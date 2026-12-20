@@ -8,7 +8,6 @@ import tkinter as tk
 import pytest
 
 from test_ring_chat_ui import PW, TLV, _app, _c, _pump
-from test_ui_navigation import shared_root  # noqa: F401
 from server.lifeguard_server import create_server
 
 

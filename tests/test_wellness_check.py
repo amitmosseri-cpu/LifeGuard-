@@ -6,7 +6,7 @@ import types
 import pytest
 
 import wellness_check as W
-from test_ui_navigation import app, shared_root  # noqa: F401
+from test_ui_navigation import app  # noqa: F401
 
 LAT, LON = 32.0853, 34.7818
 DEG_PER_M = 1 / 111320.0

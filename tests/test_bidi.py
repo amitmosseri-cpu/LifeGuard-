@@ -36,6 +36,3 @@ def test_label_keeps_original_text(shared_root):  # noqa: F811
         assert lab.cget("text") == "✅ נשלח"
     finally:
         lab.destroy()
-
-
-from test_ui_navigation import shared_root  # noqa: E402,F401

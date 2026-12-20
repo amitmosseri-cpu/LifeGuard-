@@ -11,7 +11,6 @@ import pytest
 
 from research_tools import acoustic_eval as E
 from research_tools import collection as C
-from test_ui_navigation import shared_root  # noqa: F401
 
 SR = 16000
 FULL = {k: True for k, _ in C.CONSENT_ITEMS}

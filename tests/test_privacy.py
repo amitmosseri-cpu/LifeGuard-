@@ -372,12 +372,12 @@ def test_manual_sos_starts_countdown_without_waiting_for_ai(temp_env, user):
         eng.shutdown()
 
 
-def test_privacy_window_renders_history_permissions_and_guardian(tmp_path):
-    import tkinter as tk
-    from tests.test_first_aid import _texts, _tk_root
+def test_privacy_window_renders_history_permissions_and_guardian(tmp_path, shared_root):
+    from tests.test_first_aid import _texts
     httpd = create_server("127.0.0.1", 0, db_path=str(tmp_path / "w.db"))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    root = _tk_root()
+    root = shared_root                                 # one Tk root per session (conftest)
+    before = set(root.winfo_children())
     try:
         url = f"http://127.0.0.1:{httpd.server_address[1]}"
         dana, mom = BackendClient(url), BackendClient(url)
@@ -421,7 +421,8 @@ def test_privacy_window_renders_history_permissions_and_guardian(tmp_path):
         assert any("קישור הורה-ילד" in t for t in _texts(w.body))
         w.destroy()
     finally:
-        root.destroy()
+        for child in set(root.winfo_children()) - before:
+            child.destroy()
         httpd.shutdown()
         httpd.service.close()
 

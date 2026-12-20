@@ -6,7 +6,6 @@ import time
 import pytest
 
 import manual_location as ML
-from test_ui_navigation import shared_root  # noqa: F401
 
 
 @pytest.mark.parametrize("text,expected", [

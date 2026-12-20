@@ -4,8 +4,7 @@
 import time
 
 import features_ui
-from test_safety_circle_ui import (_button, _close, _has, _make_app, _other, _wait_ui, live,  # noqa: F401
-                                   shared_root)
+from test_safety_circle_ui import _button, _close, _has, _make_app, _other, _wait_ui, live  # noqa: F401
 
 TLV = {"lat": 32.0853, "lon": 34.7818, "is_precise": True, "source": "GNSS"}
 

@@ -13,7 +13,6 @@ import pytest
 import config
 import map_module as M
 import ui_theme as T
-from test_ui_navigation import shared_root  # noqa: F401
 
 HOME = (31.2518, 34.7913)
 

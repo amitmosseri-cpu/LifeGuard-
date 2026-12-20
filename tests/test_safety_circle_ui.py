@@ -14,8 +14,6 @@ import auth_module
 import incident_store
 from backend_client import BackendClient
 
-from test_ui_navigation import shared_root  # noqa: F401 - fixture משותף (שורש Tk אחד לסשן)
-
 PW = "StrongPass!2026"
 
 

@@ -7,7 +7,6 @@ import types
 import numpy as np
 
 import personal_kws as PK
-from test_ui_navigation import shared_root  # noqa: F401
 
 
 def _pump(root, pred, timeout=10):

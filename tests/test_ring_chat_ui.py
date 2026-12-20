@@ -8,7 +8,6 @@ import pytest
 
 from backend_client import BackendClient
 from server.lifeguard_server import create_server
-from test_ui_navigation import shared_root  # noqa: F401
 
 PW = "StrongPass!2026"
 TLV = {"lat": 32.0853, "lon": 34.7818, "is_precise": True, "source": "GNSS"}

@@ -57,6 +57,27 @@ def no_real_agent_side_effects(monkeypatch, request):
         monkeypatch.setattr(agent_bridge, fn, lambda *a, **k: None)
 
 
+@pytest.fixture(scope="session")
+def shared_root():
+    """One Tk root for the whole session (like the real app). It lives here and not in a test module:
+    a fixture imported into several modules (`from test_ui_navigation import shared_root`) is registered
+    once per module, so pytest created a separate session-scoped tk.Tk() for every importing module -
+    16 live interpreters in a full run. Repeated Tk() creation in one process sometimes fails in Tcl
+    ("invalid command name tcl_findLibrary" / "Can't find a usable tk.tcl"), which made UI tests fail only
+    in full runs, depending on order."""
+    import tkinter as tk
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:              # headless machine: every UI test skips instead of erroring
+        pytest.skip(f"no display: {exc}")
+    root.withdraw()
+    yield root
+    try:
+        root.destroy()
+    except tk.TclError:
+        pass
+
+
 @pytest.fixture
 def temp_env(tmp_path, monkeypatch):
     data = tmp_path / "data"

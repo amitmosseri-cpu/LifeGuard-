@@ -13,7 +13,6 @@ import auth_module
 import incident_store
 from backend_client import BackendClient, BackendError
 from server.lifeguard_server import create_server
-from test_ui_navigation import shared_root  # noqa: F401
 
 OLD, NEW = "StrongPass!2026", "Brand-New!Pass77"
 
