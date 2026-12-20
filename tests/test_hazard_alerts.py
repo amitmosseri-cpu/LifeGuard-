@@ -17,7 +17,10 @@ import pytest
 import hazard_alerts as HA
 import hazard_monitor as HM
 import incident_store
+import storage
 from test_ui_navigation import shared_root  # noqa: F401
+
+needs_dpapi = pytest.mark.skipif(not storage.HAS_DPAPI, reason="DPAPI unavailable (pywin32 not installed): values are stored unencrypted by design")
 
 
 class Clock:
@@ -69,16 +72,22 @@ def test_rate_limit_between_independent_popups():
 
 
 # ---------------------------------------------------------------- העדפות
-def test_prefs_default_on_encrypted_and_persist(temp_env):
+def test_prefs_default_on_and_persist(temp_env):
     assert HA.load_prefs("dana")["popups"] is True and HA.load_prefs("dana")["min_severity"] == "medium"
     HA.save_prefs("dana", {"popups": False, "sound": False, "min_severity": "high", "language": "en", "vibration": True})
-    raw = incident_store.get_setting("dana", "hazard_alert_prefs")
-    assert "popups" not in raw                                            # מוצפן
     incident_store.close()                                                # "הפעלה מחדש"
     p = HA.load_prefs("dana")
-    assert p == {"popups": False, "sound": False, "vibration": False, "min_severity": "high", "language": "en"}
+    assert p == {"popups": False, "sound": False, "vibration": False, "min_severity": "high", "language": "en",
+                 "danger_sound_listen": False, "gunshot_listen": False}   # both listener popups opt-in
     with pytest.raises(ValueError):
         HA.save_prefs("dana", {"min_severity": "extreme"})
+
+
+@needs_dpapi
+def test_prefs_encrypted_at_rest(temp_env):
+    HA.save_prefs("dana", {"popups": False, "min_severity": "high"})
+    raw = incident_store.get_setting("dana", "hazard_alert_prefs")
+    assert raw.startswith("dpapi:") and "popups" not in raw               # מוצפן
 
 
 # ---------------------------------------------------------------- המוניטור

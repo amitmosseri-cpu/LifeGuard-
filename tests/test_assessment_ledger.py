@@ -15,6 +15,9 @@ import pytest
 
 import assessment_ledger as L
 import incident_store as S
+import storage
+
+needs_dpapi = pytest.mark.skipif(not storage.HAS_DPAPI, reason="DPAPI unavailable (pywin32 not installed): values are stored unencrypted by design")
 
 
 def _result(level="MEDIUM", events=(), sources=("acoustic_event",), quality="ok", keywords=(), score=3):
@@ -44,11 +47,9 @@ def _incident(owner, rating=None, outcome=None):
 
 
 # ---------------------------------------------------------------- פרטיות
-def test_record_has_no_audio_location_words_or_free_text_and_is_encrypted(user):
+def test_record_has_no_audio_location_words_or_free_text(user):
     iid = _incident(user)
     L.record(user, iid, _result(events=["gunshot"], keywords=["הצילו", "הצילו (זוהה בקול שלך)"]))
-    raw = S._conn().execute("SELECT record FROM assessments").fetchone()["record"]
-    assert "gunshot" not in raw and "hazard_audio" not in raw          # מוצפן במנוחה
     rec = L.entries(user)[0]["record"]
     text = json.dumps(rec, ensure_ascii=False)
     for forbidden in ("הרצל", "הצילו", "32.1", "34.8", "רחוב חשוך", "emb", "reasons"):
@@ -56,6 +57,13 @@ def test_record_has_no_audio_location_words_or_free_text_and_is_encrypted(user):
     assert rec["keywords"] == {"count": 2, "personal": True}
     assert rec["audio"]["events"][0]["category"] == "gunshot" and rec["models"]["audio_intel"] == "hazard_audio_v1"
     assert rec["sensors"] == ["fall"] and rec["context"] == {"phase": "night", "lighting": "dark", "score": 1}
+
+
+@needs_dpapi
+def test_record_is_encrypted_at_rest(user):
+    L.record(user, _incident(user), _result(events=["gunshot"]))
+    raw = S._conn().execute("SELECT record FROM assessments").fetchone()["record"]
+    assert raw.startswith("dpapi:") and "gunshot" not in raw and "hazard_audio" not in raw
 
 
 # ---------------------------------------------------------------- תוויות

@@ -6,10 +6,15 @@
 - ברירת מחדל = בית כנסת (כמו לפני השינוי).
 - ההעדפה נשמרת מקומית בלבד, מוצפנת, ולא נשלחת לשרת.
 """
+import pytest
+
 import config
 import incident_store
 import map_module as M
+import storage
 import worship_pref as W
+
+needs_dpapi = pytest.mark.skipif(not storage.HAS_DPAPI, reason="DPAPI unavailable (pywin32 not installed): values are stored unencrypted by design")
 
 HOME = (32.0800, 34.7800)
 
@@ -51,17 +56,23 @@ def test_only_the_preferred_kind_is_offered():
     assert _choose([mosque], "synagogue") is None
 
 
-def test_preference_is_local_encrypted_and_defaults(temp_env):
+def test_preference_is_local_and_defaults(temp_env):
     assert W.get("dana") == W.DEFAULT == "synagogue"
     W.save("dana", "mosque")
     assert W.get("dana") == "mosque"
-    raw = incident_store.get_setting("dana", "worship_fallback")
-    assert raw and "mosque" not in raw                                     # מוצפן (DPAPI)
+    assert incident_store.get_setting("dana", "worship_fallback")
     try:
         W.save("dana", "sector_x")
         raise AssertionError("ערך לא מוכר התקבל")
     except ValueError:
         pass
+
+
+@needs_dpapi
+def test_preference_encrypted_at_rest(temp_env):
+    W.save("dana", "mosque")
+    raw = incident_store.get_setting("dana", "worship_fallback")
+    assert raw.startswith("dpapi:") and "mosque" not in raw               # מוצפן (DPAPI)
 
 
 def test_preference_never_sent_to_server():
