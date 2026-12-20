@@ -3,6 +3,7 @@
 סוכן הרקע ל-Windows (lifeguard_agent.py + agent_bridge.py) - מול שרת LifeGuard אמיתי בתוך התהליך
 (HTTP + SSE + SQLite). ההודעות נאספות ע"י os_toasts (לא מוקפצות על המסך), חוץ מבדיקת real_toast.
 """
+import importlib.util
 import json
 import os
 import sqlite3
@@ -17,6 +18,7 @@ import pytest
 import agent_bridge
 import config
 import lifeguard_agent
+import storage
 import windows_notify
 from backend_client import BackendClient
 from server.lifeguard_server import create_server
@@ -25,6 +27,11 @@ PW = "StrongPass!2026"
 TLV = {"lat": 32.0853, "lon": 34.7818, "is_precise": True, "source": "GNSS"}
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows בלבד")
+# Named mutexes (agent_bridge.mark_app_running / is_app_running) need pywin32; at-rest token encryption needs DPAPI.
+needs_pywin32 = pytest.mark.skipif(importlib.util.find_spec("win32event") is None,
+                                   reason="pywin32 not installed (win32event): named mutexes unavailable")
+needs_dpapi = pytest.mark.skipif(not storage.HAS_DPAPI,
+                                 reason="DPAPI unavailable (pywin32 not installed): values are stored unencrypted by design")
 
 
 @pytest.fixture(autouse=True)
@@ -95,16 +102,13 @@ def _toasts_for(sent, tag):
 
 
 # ------------------------------------------------------------------ provision
-def test_provision_stores_encrypted_token_and_separate_server_session(server, temp_env):
+def test_provision_stores_token_and_separate_server_session(server, temp_env):
     url, db = server
     _client(url, "bob")
     assert agent_bridge.provision(url, "bob", PW)
     path = os.path.join(temp_env["data"], "agent_session.json")
-    raw = open(path, encoding="utf-8").read()
     sess = agent_bridge.load_session()
     assert sess and sess["username"] == "bob" and sess["base_url"] == url
-    assert sess["token"] not in raw, "הטוקן נשמר גלוי בקובץ"
-    assert json.loads(raw)["token"].startswith("dpapi:")
     assert BackendClient(url, token=sess["token"]).me()["username"] == "bob"
     with sqlite3.connect(db) as con:
         devices = sorted(r[0] for r in con.execute("SELECT device FROM sessions WHERE username='bob'"))
@@ -122,6 +126,16 @@ def test_provision_stores_encrypted_token_and_separate_server_session(server, te
     assert agent_bridge.load_session() is None and not os.path.exists(path)
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT COUNT(*) FROM sessions WHERE device='LifeGuard Windows Agent'").fetchone()[0] == 0
+
+
+@needs_dpapi
+def test_provisioned_token_is_encrypted_at_rest(server, temp_env):
+    url, _ = server
+    _client(url, "bob")
+    assert agent_bridge.provision(url, "bob", PW)
+    raw = open(os.path.join(temp_env["data"], "agent_session.json"), encoding="utf-8").read()
+    assert agent_bridge.load_session()["token"] not in raw, "הטוקן נשמר גלוי בקובץ"
+    assert json.loads(raw)["token"].startswith("dpapi:")
 
 
 def test_not_provisioned_agent_exits_quietly(temp_env, os_toasts):
@@ -162,6 +176,7 @@ def test_sos_while_app_closed_shows_urgent_toast_and_marks_delivered(server, tem
         run.stop()
 
 
+@needs_pywin32
 def test_app_running_agent_stays_silent_including_silent_tracking(server, temp_env, os_toasts):
     """האפליקציה רצה (גם במצב מעקב שקט/כפייה, שבו היא מחזיקה את ה-mutex) -> הסוכן לא מציג כלום
     ולא מתחבר בכלל לזרם."""
@@ -194,6 +209,7 @@ def test_app_running_agent_stays_silent_including_silent_tracking(server, temp_e
         run.stop()
 
 
+@needs_pywin32
 def test_mark_app_running_holds_named_mutex():
     name = rf"Local\LifeGuard.AppTest.{uuid.uuid4().hex}"
     try:
