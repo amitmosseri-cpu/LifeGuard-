@@ -405,13 +405,15 @@ class BackendClient:
 
     # ---------- incidents ----------
     def create_incident(self, client_id, mode="loud", emergency_type="unknown", severity="unknown",
-                        location=None, profile=None, escort_id=None, risk=None):
+                        location=None, profile=None, escort_id=None, risk=None, trigger=None):
         body = {"client_id": client_id, "mode": mode, "emergency_type": emergency_type, "severity": severity,
                 "location": location, "profile": profile}
         if escort_id:
             body["escort_id"] = escort_id
         if risk:  # הערכת הסכנה מהמכשיר - השרת מציג אותה רק למגיבים ומשתמש בה לתור המתנדבים
             body["risk"] = risk
+        if trigger:  # automatic SOS (e.g. wellness_no_response): the server checks risk.confidence; None = manual
+            body["trigger"] = trigger
         return self._req("POST", "/incidents", body)
 
     def update_location(self, incident_id, loc):

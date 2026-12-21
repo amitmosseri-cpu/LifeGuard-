@@ -41,14 +41,17 @@ class AlertGateway:
 
     # ---------- פעולות מהמנוע (לא חוסמות) ----------
     def open_incident(self, event_id, mode="loud", emergency_type="unknown", severity="unknown",
-                      location=None, profile=None, log=None, escort_id=None, risk=None):
+                      location=None, profile=None, log=None, escort_id=None, risk=None, trigger=None):
+        """trigger: the server trigger of an automatic SOS (e.g. wellness_no_response), so the server applies its
+        confidence check; None = manual (the server's default)."""
         with self._lock:
             if event_id in self._events:
                 return
             self._events[event_id] = {
                 "server_id": None, "create": {"mode": mode, "emergency_type": emergency_type,
                                               "severity": severity, "profile": profile or {},
-                                              "escort_id": escort_id, "risk": risk_payload(risk)},
+                                              "escort_id": escort_id, "risk": risk_payload(risk),
+                                              "trigger": trigger},
                 "location": _loc_payload(location), "location_sent_at": 0, "ops": [],
                 "view": None, "error": None, "closed": False, "stop": threading.Event(),
                 "log": log or self.log, "created_at": time.time(),
@@ -160,7 +163,7 @@ class AlertGateway:
             view = c.create_incident(event_id, args["mode"], args["emergency_type"], args["severity"],
                                      st["location"], args["profile"],
                                      escort_id=args.get("escort_id"),  # idempotent לפי event_id
-                                     risk=args.get("risk"))
+                                     risk=args.get("risk"), trigger=args.get("trigger"))
             st["server_id"], st["view"], st["location_sent_at"] = view["id"], view, time.time()
             _mark_sent(self.username, event_id)
             late = time.time() - st["created_at"] > 10

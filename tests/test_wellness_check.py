@@ -124,3 +124,94 @@ def test_real_app_fall_signal_opens_prompt_and_ok_closes_it(app):
     assert a.engine.state.name == "IDLE" and a.engine.wellness.pending is None
     win.destroy()
     root.withdraw()
+
+
+# ---------------------------------------------------------------- audit fixes (2026-12-21)
+class ContractEngine(FakeEngine):
+    """Engine double with the real escalation API (escalate_from_wellness / prefers_silent_escalation)."""
+    def __init__(self, silent=False):
+        super().__init__()
+        self.silent, self.escalated, self.quiet = silent, [], []
+
+    def prefers_silent_escalation(self):
+        return self.silent
+
+    def escalate_from_wellness(self, server_trigger, risk, silent):
+        self.escalated.append((server_trigger, risk, silent))
+
+    def _log_silent(self, t):
+        self.quiet.append(t)
+
+
+def test_hidden_window_never_arms_the_sos_timer():
+    """Bug R1: with the window hidden (fake-quit) the question was never shown but its timer still fired a loud SOS."""
+    eng = ContractEngine()
+    asked = []
+    m = W.WellnessMonitor(eng, ask=lambda *a: asked.append(a), checkin_seconds=0.2, can_ask=lambda: False)
+    assert m.start_checkin("fall", 0.95) is False
+    m.on_sensor("fall", 0.95)
+    time.sleep(0.4)
+    assert not asked and m.pending is None
+    assert eng.escalated == [] and eng.triggered == []
+    assert eng.logs == [] and eng.quiet                 # nothing visible; noted only in the silent log
+
+
+def test_question_withdrawn_by_the_ui_disarms_without_sos():
+    eng = ContractEngine()
+    m = W.WellnessMonitor(eng, ask=lambda *a: None, checkin_seconds=0.2)
+    m.on_sensor("fall", 0.95)
+    assert m.pending and m.withdraw_question()
+    time.sleep(0.4)
+    assert eng.escalated == [] and m.pending is None
+    assert not m.withdraw_question()                    # nothing left to withdraw
+
+
+def test_escalation_sends_android_contract_and_respects_silent_choice():
+    """Bug R2: escalation was always loud and the server never learned it was automatic."""
+    eng = ContractEngine()
+    m = W.WellnessMonitor(eng, ask=lambda *a: None, checkin_seconds=0.2)
+    m.on_sensor("fall", 0.9)
+    time.sleep(0.4)
+    (trig, risk, silent), = eng.escalated
+    assert trig == "wellness_no_response" and silent is False
+    assert risk["confidence"]["value"] == 0.95 and risk["confidence"]["sources"] == ["fall", "no_response"]
+
+    eng = ContractEngine(silent=True)                    # silent safety timer -> silent escalation
+    m = W.WellnessMonitor(eng, ask=lambda reason, deadline, answer: answer(False), checkin_seconds=5)
+    m.on_sensor("impact", 0.85)                          # "I need help" pressed
+    (trig, risk, silent), = eng.escalated
+    assert trig == "sensor" and silent is True and risk["confidence"]["value"] >= 0.95
+    assert not any("🚨" in t for t in eng.logs)          # the escalation is not in the visible log in silent mode
+    assert any("🚨" in t for t in eng.quiet)
+
+
+@pytest.mark.parametrize("reason,conf,why,trigger,level,value", [
+    ("fall", 0.9, "no_answer", "wellness_no_response", "HIGH", 0.95),      # 2.7 + 0.5 + 1 + 1.5 = 5.7
+    ("impact", 0.8, "no_answer", "wellness_no_response", "MEDIUM", 0.9),    # 1.6 + 0.5 + 1 + 1.5 = 4.6
+    ("abrupt_stop", None, "no_answer", "wellness_no_response", "MEDIUM", 0.85),  # sudden_stop 0.7 (MotionFusion)
+    ("signal_loss", None, "no_answer", "wellness_no_response", "MEDIUM", 0.95),  # no_signal 1.0 (LifeGuardService)
+    ("fall", 0.7, "help_requested", "sensor", "MEDIUM", 0.95),              # human confirmation -> >= 0.95
+])
+def test_wellness_risk_matches_android_risk_scorer(reason, conf, why, trigger, level, value):
+    """Same numbers as android/shared/.../RiskAssessment.kt RiskScorer.assess + ActivationPolicy (server contract)."""
+    t, risk = W.wellness_risk(reason, conf, why)
+    assert (t, risk["level"], risk["confidence"]["value"]) == (trigger, level, value)
+
+
+def test_real_app_hidden_window_fall_does_not_start_sos(app):
+    """Real engine + UI in fake-quit: a fall signal must not open a question nor fire an SOS later."""
+    a, root = app
+    a._fake_quit()
+    try:
+        a.engine.wellness.checkin_seconds = 0.3
+        a.engine.report_sensor_signal("fall", 0.95)
+        end = time.time() + 1.0
+        while time.time() < end:
+            root.update()
+            time.sleep(0.05)
+        assert a.engine.wellness.pending is None and a.engine.state.name == "IDLE"
+        assert not getattr(a, "_wellness_window", None) or not a._wellness_window.winfo_exists()
+    finally:
+        a.engine.wellness.checkin_seconds = W.CHECKIN_SECONDS
+        a._restore_window()
+        root.withdraw()

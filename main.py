@@ -153,6 +153,9 @@ class LifeGuardApp:
         connectivity_module.start_monitor()
         self.engine.wellness.ask = lambda reason, deadline, answer: self._post(self._ask_wellness, reason, deadline,
                                                                                answer)
+        # "הכל בסדר?" only arms its SOS timer when the question can actually be shown (not in fake-quit).
+        self._ui_hidden = False
+        self.engine.wellness.can_ask = lambda: not self._ui_hidden
         # התראות סכנה אינטראקטיביות (hazard_alert_ui.py) - הזיהוי רק מציע; כל פעולה אחרי אישור
         self._hazard_windows = {}
         self.engine.on_hazard_alert = lambda kind, alert: self._post(self._show_hazard_alert, kind, alert)
@@ -210,10 +213,12 @@ class LifeGuardApp:
         ביטוי כפייה הוקלד בחלון הכיבוי: החלון "נסגר" כלפי חוץ, אבל התוכנה ממשיכה לרוץ
         במעקב שקט (הקלטה/מיקום/שידור). שחזור: קיצור הכיבוי + סיסמת החשבון האמיתית.
         """
+        self._ui_hidden = True
         self._close_all_secondary_windows()
         self.root.withdraw()
 
     def _restore_window(self):
+        self._ui_hidden = False
         try:
             self.root.deiconify()
             self.root.lift()
@@ -720,8 +725,10 @@ class LifeGuardApp:
                         "פתח/י את האפליקציה לבחירת פעולה.", urgent=False, tag="hazard")
 
     def _ask_wellness(self, reason, deadline, answer):
-        """חלון 'הכל בסדר?' בולט, עם ספירה לאחור. לא מוצג כשהחלון מוסתר (מצב כיבוי מדומה/שקט)."""
+        """חלון 'הכל בסדר?' בולט, עם ספירה לאחור. לא מוצג כשהחלון מוסתר (מצב כיבוי מדומה/שקט) - ואז
+        גם הטיימר מבוטל: בלי שאלה על המסך אין משמעות ל"אין תשובה", ולא נשלח SOS."""
         if self.root.state() == "withdrawn":
+            self.engine.wellness.withdraw_question()
             return
         win = tk.Toplevel(self.root)
         win.title("LifeGuard | הכל בסדר?")

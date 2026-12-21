@@ -13,6 +13,12 @@ wellness_check.py - "הכל בסדר?": המערכת שואלת אחרי איר�
 - שאלה "הכל בסדר?" עם ספירה לאחור (CHECKIN_SECONDS). "אני בסדר" -> שקט COOLDOWN_SECONDS.
   "אני צריך/ה עזרה" או אין תשובה -> SOS (כמו לחיצה על הכפתור).
 - לא שואלים כשכבר יש אירוע פעיל, ולא במעקב שקט (שם אסור שיופיע משהו על המסך).
+- לא שואלים כשאי אפשר להציג את השאלה (can_ask() == False, למשל חלון מוסתר במצב כיבוי מדומה): אין שאלה ->
+  אין טיימר -> אין SOS. "אין תשובה" נחשב ראיה רק אם המשתמש/ת באמת ראה/תה את השאלה.
+- ההסלמה שולחת לשרת את אותו חוזה כמו האנדרואיד (ActivationPolicy / RiskScorer): trigger
+  wellness_no_response (אין תשובה) או sensor (ביקש/ה עזרה), וביטחון noisy-OR של האותות + "אין תגובה" (0.5).
+  השרת מחליט לפי הביטחון (privacy.activation_for). כשהמשתמש/ת בחר/ה אזעקה שקטה (טיימר בטיחות שקט) -
+  ההסלמה שקטה.
 """
 
 import math
@@ -28,6 +34,50 @@ STILL_MPS = 0.5
 STILL_SECONDS = 20
 REASONS_HE = {"fall": "זוהתה נפילה", "impact": "זוהתה מכה חזקה", "abrupt_stop": "עצירה פתאומית",
               "signal_loss": "אין קליטה כבר כמה דקות"}
+
+# Same contract as Android (android/shared/.../RiskAssessment.kt RiskScorer, core/Activation.kt ActivationPolicy).
+SIGNAL_SOURCE = {"fall": "fall", "impact": "impact", "abrupt_stop": "sudden_stop", "signal_loss": "no_signal"}
+NOMINAL_CONFIDENCE = {"abrupt_stop": 0.7, "signal_loss": 1.0}      # MotionFusion sudden_stop / LifeGuardService no_signal
+NO_RESPONSE_CONFIDENCE = 0.5
+MAX_AUTO_CONFIDENCE = 0.95
+HELP_CONFIDENCE = 0.95
+RISK_WEIGHTS = {"fall": 3.0, "impact": 2.0, "struggle": 3.0, "sudden_stop": 2.0, "no_signal": 1.5, "no_response": 1.0}
+HIGH_FROM, MEDIUM_FROM, MAX_SCORE = 5.0, 2.5, 8.0
+TRIGGER_NO_ANSWER, TRIGGER_HELP = "wellness_no_response", "sensor"
+
+
+def wellness_risk(reason, confidence, why):
+    """-> (server_trigger, risk) for an SOS opened from "הכל בסדר?". why: "no_answer" | "help_requested".
+    Mirrors Android ActivationPolicy.wellnessRisk + RiskScorer.assess + triggerForWellness, so the server treats a
+    desktop and an Android check-in alike. risk has the engine's risk_assessment shape (confidence is a dict;
+    alert_gateway.risk_payload sends its value and sources)."""
+    src = SIGNAL_SOURCE.get(reason, reason)
+    c = NOMINAL_CONFIDENCE.get(reason, 0.0) if confidence is None else confidence
+    signals = [(src, min(1.0, max(0.0, float(c))))]
+    if why == "no_answer":
+        signals.append(("no_response", NO_RESPONSE_CONFIDENCE))
+    score = sum(RISK_WEIGHTS.get(s, 1.0) * v for s, v in signals)
+    if len({s for s, _ in signals}) >= 2:
+        score += 1.0
+    miss = 1.0
+    for _, v in signals:
+        miss *= 1.0 - v
+    conf = min(MAX_AUTO_CONFIDENCE, 1.0 - miss)
+    reasons = [REASONS_HE.get(reason, reason)]
+    if why == "no_answer":
+        score += 1.5
+        reasons.append('לא נענתה השאלה "הכל בסדר?"')
+    else:
+        score += 2.0
+        reasons.append("המשתמש/ת ביקש/ה עזרה")
+        conf = max(conf, HELP_CONFIDENCE)        # a human confirmed the detection
+    score = min(MAX_SCORE, max(0.0, score))
+    level = "HIGH" if score >= HIGH_FROM else ("MEDIUM" if score >= MEDIUM_FROM else "LOW")
+    conf = round(conf, 3)
+    risk = {"level": level, "score": round(score, 3), "reasons": reasons, "noise_level": None, "keywords_found": [],
+            "confidence": {"value": conf, "label": "גבוה" if conf >= 0.8 else ("בינוני" if conf >= 0.5 else "נמוך"),
+                           "sources": [s for s, _ in signals], "explanation": reasons, "learned_from": 0}}
+    return (TRIGGER_NO_ANSWER if why == "no_answer" else TRIGGER_HELP), risk
 
 
 def _speed(a, b):
@@ -56,9 +106,10 @@ def detect_abrupt_stop(fixes, fast=FAST_MPS, still=STILL_MPS, still_seconds=STIL
 
 
 class WellnessMonitor:
-    def __init__(self, engine, ask=None, clock=time.time, checkin_seconds=CHECKIN_SECONDS):
-        """ask(reason_text, deadline, answer_fn) - מציג שאלה בממשק. answer_fn(ok: bool)."""
-        self.engine, self.ask, self.clock = engine, ask, clock
+    def __init__(self, engine, ask=None, clock=time.time, checkin_seconds=CHECKIN_SECONDS, can_ask=None):
+        """ask(reason_text, deadline, answer_fn) - מציג שאלה בממשק. answer_fn(ok: bool).
+        can_ask() -> False כשאי אפשר להציג שאלה (חלון מוסתר) - אז לא נפתחת שאלה ולא נדרך טיימר."""
+        self.engine, self.ask, self.clock, self.can_ask = engine, ask, clock, can_ask
         self.checkin_seconds = checkin_seconds
         self.pending = None            # {"reason", "deadline"}
         self.quiet_until = 0.0
@@ -71,7 +122,7 @@ class WellnessMonitor:
     def on_sensor(self, signal, confidence):
         thr = SENSOR_TRIGGERS.get(signal)
         if thr is not None and confidence >= thr:
-            self.start_checkin(signal)
+            self.start_checkin(signal, confidence)
 
     def on_location(self, t, lat, lon):
         with self._lock:
@@ -103,12 +154,22 @@ class WellnessMonitor:
         st = getattr(getattr(self.engine, "state", None), "name", "IDLE")
         return st not in ("IDLE", "FEEDBACK")
 
-    def start_checkin(self, reason):
+    def _question_visible(self):
+        try:
+            return self.can_ask is None or bool(self.can_ask())
+        except Exception:  # noqa: BLE001 - unknown UI state: don't assume the user saw a question
+            return False
+
+    def start_checkin(self, reason, confidence=None):
         now = self.clock()
         with self._lock:
             if self.pending or now < self.quiet_until or self._engine_busy():
                 return False
-            self.pending = {"reason": reason, "deadline": now + self.checkin_seconds}
+            if not self._question_visible():
+                # No question on screen -> "no answer" would not mean anything. Never arm the SOS timer.
+                self._log_quiet(f"❓ {REASONS_HE.get(reason, reason)} - החלון מוסתר, לא נשאלה שאלה ולא יופעל SOS")
+                return False
+            self.pending = {"reason": reason, "deadline": now + self.checkin_seconds, "confidence": confidence}
         self._log(f"❓ {REASONS_HE.get(reason, reason)} - שואל 'הכל בסדר?' ({self.checkin_seconds} שנ')")
         if self.ask:
             self.ask(REASONS_HE.get(reason, reason), self.pending["deadline"], self.answer)
@@ -117,11 +178,23 @@ class WellnessMonitor:
         self._timer.start()
         return True
 
+    def withdraw_question(self):
+        """The UI could not show the question after all (window hidden meanwhile): disarm without SOS."""
+        with self._lock:
+            if not self.pending:
+                return False
+            reason = self.pending["reason"]
+            self.pending = None
+            if self._timer:
+                self._timer.cancel()
+        self._log_quiet(f"❓ {REASONS_HE.get(reason, reason)} - השאלה לא הוצגה, הטיימר בוטל ללא SOS")
+        return True
+
     def answer(self, ok):
         with self._lock:
             if not self.pending:
                 return
-            reason = self.pending["reason"]
+            reason, conf = self.pending["reason"], self.pending.get("confidence")
             self.pending = None
             if self._timer:
                 self._timer.cancel()
@@ -130,21 +203,34 @@ class WellnessMonitor:
         if ok:
             self._log("✅ המשתמש/ת אישר/ה שהכל בסדר")
         else:
-            self._escalate(reason, "המשתמש/ת ביקש/ה עזרה")
+            self._escalate(reason, "המשתמש/ת ביקש/ה עזרה", "help_requested", conf)
 
     def _expire(self):
         with self._lock:
             if not self.pending:
                 return
-            reason = self.pending["reason"]
+            reason, conf = self.pending["reason"], self.pending.get("confidence")
             self.pending = None
-        self._escalate(reason, "לא הייתה תשובה ל'הכל בסדר?'")
+        self._escalate(reason, "לא הייתה תשובה ל'הכל בסדר?'", "no_answer", conf)
 
-    def _escalate(self, reason, why):
-        self._log(f"🚨 {why} ({REASONS_HE.get(reason, reason)}) - מפעיל SOS")
-        trig = getattr(self.engine, "trigger", None)
-        if trig:
-            trig(force_panic=True, source="wellness_check")
+    def _escalate(self, reason, why_text, why, confidence=None):
+        esc = getattr(self.engine, "escalate_from_wellness", None)
+        if esc is None:                                   # older engine / test double
+            self._log(f"🚨 {why_text} ({REASONS_HE.get(reason, reason)}) - מפעיל SOS")
+            trig = getattr(self.engine, "trigger", None)
+            if trig:
+                trig(force_panic=True, source="wellness_check")
+            return
+        silent = bool(getattr(self.engine, "prefers_silent_escalation", lambda: False)())
+        server_trigger, risk = wellness_risk(reason, confidence, why)
+        msg = f"🚨 {why_text} ({REASONS_HE.get(reason, reason)}) - מפעיל {'אזעקה שקטה' if silent else 'SOS'}"
+        (self._log_quiet if silent else self._log)(msg)
+        esc(server_trigger, risk, silent)
+
+    def _log_quiet(self, text):
+        log = getattr(self.engine, "_log_silent", None)
+        if log:
+            log(text)
 
     def _log(self, text):
         log = getattr(self.engine, "log", None)

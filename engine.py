@@ -87,6 +87,7 @@ class LifeGuardEngine:
         self._delivery = None
         self._storage_warning_shown = False
         self._pending_silent_source = None
+        self._pending_auto = None    # {"trigger", "risk"} of an automatic SOS ("הכל בסדר?"), read once by the trigger
         self.countdown_deadline = None
         self.state = State.IDLE
         self.on_state_change = on_state_change or (lambda s: None)
@@ -343,6 +344,7 @@ class LifeGuardEngine:
                 "noise_level": None, "keywords_found": [],
                 "confidence": _manual_confidence(self.username, source),
             }
+            self._apply_pending_auto(source)
             self.state = State.IDLE  # _activate_sos קובע ACTIVE_SOS ומודיע לממשק
             self._activate_sos()
             return
@@ -534,7 +536,8 @@ class LifeGuardEngine:
                                    emergency_type=(self.current_event or {}).get("emergency_type", "unknown"),
                                    severity="high", location=loc, profile=self._profile_for_responders(),
                                    log=self._log_silent, escort_id=self._take_escort_for_incident(),
-                                   risk=(self.current_event or {}).get("risk_assessment"))
+                                   risk=(self.current_event or {}).get("risk_assessment"),
+                                   trigger=(self.current_event or {}).get("server_trigger"))
         self._record("state", "מעקב שקט פעיל: הקלטה, מצלמה ומיקום רצים ללא סירנה/מסך")
 
     def end_silent_tracking(self):
@@ -630,6 +633,34 @@ class LifeGuardEngine:
         for t in self._threads:
             t.start()
 
+    def _apply_pending_auto(self, source):
+        """An automatic SOS ("הכל בסדר?") carries its own risk and the server trigger, so the server applies its
+        confidence check (privacy.activation_for) exactly as for Android. Manual sources are left untouched."""
+        auto = self._pending_auto
+        if source != "wellness_check" or not auto or self.current_event is None:
+            return
+        self.current_event["risk_assessment"] = auto["risk"]
+        self.current_event["server_trigger"] = auto["trigger"]
+
+    def prefers_silent_escalation(self):
+        """True when the user chose a silent alarm for the current safety timer: an automatic escalation must then
+        stay silent (no siren, no SOS screen), like the timer's own expiry."""
+        return self._safety_timer_deadline is not None and bool(self._safety_timer_silent)
+
+    def escalate_from_wellness(self, server_trigger, risk, silent):
+        """"הכל בסדר?" escalation (wellness_check): no answer / "I need help". silent -> silent alert, else SOS
+        without countdown (as before). The risk and trigger go to the server with the incident."""
+        self._pending_auto = {"trigger": server_trigger, "risk": risk}
+        try:
+            if silent:
+                self._pending_silent_source = "wellness_check"
+                return self.trigger_silent()
+            return self.trigger(force_panic=True, source="wellness_check")
+        finally:
+            self._pending_auto = None
+            if self._pending_silent_source == "wellness_check":
+                self._pending_silent_source = None      # not used (engine busy) - must not stick to another alert
+
     def trigger_silent(self):
         """
         מפעיל מעקב שקט *ישירות* - בלי מסך SOS, בלי סירנה, בלי ספירה לאחור. נקרא כשנאמר
@@ -657,13 +688,15 @@ class LifeGuardEngine:
 
         now = time.time()
         self._last_trigger_time = now
-        self._new_incident("SILENT_ALERT", self._pending_silent_source or source, confidential=True)
+        silent_source = self._pending_silent_source or source
+        self._new_incident("SILENT_ALERT", silent_source, confidential=True)
         self._pending_silent_source = None
         self.current_event["risk_assessment"] = {
             "level": "HIGH", "score": None, "reasons": ["הפעלה שקטה ישירה"],
             "noise_level": None, "keywords_found": [],
             "confidence": _manual_confidence(self.username, "silent_voice"),
         }
+        self._apply_pending_auto(silent_source)
         self._log_silent("🤫 אזעקה שקטה הופעלה ישירות (ביטוי קולי) - ללא מסך/סירנה מלכתחילה")
 
         threading.Thread(target=self._show_initial_location_and_route, daemon=True).start()
@@ -740,7 +773,8 @@ class LifeGuardEngine:
                                    emergency_type=(self.current_event or {}).get("emergency_type", "unknown"),
                                    severity=severity, location=loc if loc.get("available") else None,
                                    profile=self._profile_for_responders(), escort_id=self._take_escort_for_incident(),
-                                   risk=risk)   # מד הסכנה מוצג למגיבים בלבד, ומשמש לתור המתנדבים
+                                   risk=risk,   # מד הסכנה מוצג למגיבים בלבד, ומשמש לתור המתנדבים
+                                   trigger=(self.current_event or {}).get("server_trigger"))
 
     def _take_escort_for_incident(self):
         """אירוע שנפתח בזמן ליווי (בתום הטיימר או SOS ידני בדרך) מקושר לליווי בשרת, והליווי נסגר -

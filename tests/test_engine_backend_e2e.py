@@ -222,3 +222,37 @@ def test_arrival_confirmed_before_server_created_escort_is_sent_as_arrived(tmp_p
     finally:
         eng.shutdown()
         httpd.shutdown()
+
+
+def test_wellness_escalation_reaches_server_as_automatic_with_confidence(tmp_path, quiet_engine):
+    """Audit R2: a desktop "הכל בסדר?" SOS used to arrive as a manual press (no trigger), skipping the server's
+    confidence check. It now carries the Android contract (trigger + risk.confidence), loud or silent as chosen."""
+    import wellness_check as W
+    port = _free_port()
+    httpd = _start(tmp_path, port)
+    url = f"http://127.0.0.1:{port}"
+    eng = quiet_engine(url)
+    mom, vol = _contacts(url, eng)
+    try:
+        eng.escalate_from_wellness(*W.wellness_risk("fall", 0.9, "no_answer"), silent=False)
+        assert eng.state == State.ACTIVE_SOS
+        row = _wait(lambda: httpd.service._q("SELECT trigger_kind, activation, risk_confidence, mode FROM incidents"))
+        assert row and dict(row[0]) == {"trigger_kind": "wellness_no_response", "activation": "confirmed_high",
+                                        "risk_confidence": 0.95, "mode": "loud"}
+        assert eng.cancel_with_password("StrongPass!2026")
+        assert _wait(lambda: eng.state in (State.IDLE, State.FEEDBACK))
+        if eng.state == State.FEEDBACK:
+            eng._finalize_pending_feedback()
+
+        # silent safety timer -> the same escalation stays silent (no siren / SOS screen), trusted contacts only
+        ok, _ = eng.start_safety_timer(15, silent_on_expiry=True)
+        assert ok and eng.prefers_silent_escalation()
+        eng.escalate_from_wellness(*W.wellness_risk("fall", 0.9, "no_answer"), silent=eng.prefers_silent_escalation())
+        assert eng.state == State.SILENT_TRACKING
+        rows = _wait(lambda: (lambda r: r if len(r) == 2 else None)(
+            httpd.service._q("SELECT trigger_kind, mode FROM incidents ORDER BY created_at")))
+        assert rows and dict(rows[1]) == {"trigger_kind": "wellness_no_response", "mode": "silent"}
+        eng.end_silent_tracking()
+    finally:
+        eng.shutdown()
+        httpd.shutdown()
